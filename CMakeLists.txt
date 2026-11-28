@@ -35,9 +35,9 @@ include(${PARROTCART_SDK}/sdk/cvplugin.cmake)
 
 # The same source makes the same file, whenever it's built: the compiler's
 # __DATE__ and __TIME__ (ScummVM's build date, in the binary) come from
-# SOURCE_DATE_EPOCH, fixed here at the tested build's,
-# 2026-11-21 18:52:41 UTC.
-set(BUILD_EPOCH 1795287161)
+# SOURCE_DATE_EPOCH, fixed here at the build's,
+# 2026-11-28 21:18:36 UTC.
+set(BUILD_EPOCH 1795900716)
 set(CMAKE_C_COMPILER_LAUNCHER ${CMAKE_COMMAND} -E env SOURCE_DATE_EPOCH=${BUILD_EPOCH})
 set(CMAKE_CXX_COMPILER_LAUNCHER ${CMAKE_COMMAND} -E env SOURCE_DATE_EPOCH=${BUILD_EPOCH})
 
@@ -106,6 +106,6 @@ target_link_libraries(scumm tinyusb_host tinyusb_device)   # one role at a time 
 target_compile_definitions(scumm PRIVATE PICO_RP2040_USB_FAST_IRQ=1)
 pico_enable_stdio_usb(scumm 0)
 pico_enable_stdio_uart(scumm 0)
-cvcart_plugin(scumm ID parrotcart.scumm NAME "SCUMM" VERSION 0.2.15 BY "Parrot Cart"
+cvcart_plugin(scumm ID parrotcart.scumm NAME "SCUMM" VERSION 0.2.16 BY "Parrot Cart"
               HOME /SCUMM OPENS .lfl .000 ICON src/scumm_icon.txt FILE_ICON src/scumm_file_icon.txt XIP
               README CART-README.md)

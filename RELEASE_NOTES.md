@@ -1,2 +1,1 @@
-- Hold both fire buttons and * on controller 1 for 2 seconds to go back to the menu. RESET still works too.
-- On the computer, the cart is now called Parrot Cart MIDI.
+- Fixes stray tiles and wrong border colours on consoles without the Super Game Module. The cart now answers the console on time while the game is busy.
