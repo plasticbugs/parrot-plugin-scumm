@@ -317,7 +317,14 @@ void nescv_init(nescv_t *e) {
     e->vram_r7 = -1;
     e->backdrop = 1;
     e->now = 1;
+#ifdef NESCV_HEAL
+    // as gbkernel.asm leaves them: its registers, and all of VRAM 0 but $1B00 ($D0, no sprites)
+    static const uint8_t KERNEL_REGS[8] = {0x02, 0xE0, 0x06, 0xFF, 0x03, 0x36, 0x07, 0x01};
+    memcpy(e->reg, KERNEL_REGS, 8);
+    e->sat[0] = 0xD0;
+#else
     e->refresh_pass = 1;
+#endif
 }
 
 bool nescv_wants_picture(const nescv_t *e) {
@@ -775,7 +782,102 @@ NESCV_HOT static void work(nescv_t *e, list_t *l) {
     }
 }
 
-#ifndef NESCV_020
+#ifdef NESCV_HEAL
+// What the console should hold already, sent again in turn (nescv.h): one
+// VDP register a list, and a slice of VRAM from where the last list's slice
+// ended. The console can't be asked what its VRAM holds, so a byte it read
+// wrong off the cart's bus (a VRAM byte, a register, or a list misread from
+// that byte on) stays until it is written again. The slice goes round what
+// the picture and the pointer are made of, 14,016 bytes:
+//   $0000-$1B7F  the patterns, the names at $1800 and the sprite table
+//   $1C00-$1EFF  the names at $1C00
+//   $2000-$383F  the colours, then the patterns of the SCUMM plugin's
+//                pointer (two 16 x 16 sprites, names 0 and 4)
+// (The rest, $1B80-$1BFF, $1F00-$1FFF and $3840 on, nothing writes: it
+// holds the 0s the kernel left there, and shows nothing.)
+#define HEAL_SPAN0  0x1B80
+#define HEAL_SPAN1  (HEAL_SPAN0 + 0x300)
+#define HEAL_BYTES  (HEAL_SPAN1 + 0x1840)
+#define HEAL_MIN    128            // bytes a list carries after the picture's, with the room it has
+#define HEAL_MAX    512            // ...and up to this many with the room it has until HEAL_END
+#define HEAL_END    (FRAME_T / 2)  // half the frame (a long list stays as long as it was)
+
+// the console's VRAM at a, as the lists so far have left it
+static uint8_t heal_byte(const nescv_t *e, uint16_t a) {
+    if (a < 0x1800) return e->pat[a >> 11][a >> 3 & 255][a & 7];
+    if (a < 0x1B00) return e->vram_names[0][a - 0x1800];
+    if (a < 0x1B80) return e->sat[a - 0x1B00];
+    if (a < 0x1C00) return 0;
+    if (a < 0x1F00) return e->vram_names[1][a - 0x1C00];
+    if (a < 0x2000 || a >= 0x3840) return 0;
+    if (a >= 0x3800) return e->spat[a - 0x3800];
+    a = (uint16_t)(a - 0x2000);
+    return e->pat[a >> 11][a >> 3 & 255][8 + (a & 7)];
+}
+
+#ifdef NESCV_PCM
+// the bytes from a to the end of the slice's span it is in (0: in none)
+static int heal_room(uint16_t a) {
+    if (a < HEAL_SPAN0) return HEAL_SPAN0 - a;
+    if (a >= 0x1C00 && a < 0x1F00) return 0x1F00 - a;
+    if (a >= 0x2000 && a < 0x2000 + HEAL_BYTES - HEAL_SPAN1) return 0x2000 + HEAL_BYTES - HEAL_SPAN1 - a;
+    return 0;
+}
+#endif
+
+// where the slice's place c is in VRAM, and its bytes to the end of its span
+static uint16_t heal_addr(int c, int *left) {
+    if (c < HEAL_SPAN0) { *left = HEAL_SPAN0 - c; return (uint16_t)c; }
+    if (c < HEAL_SPAN1) { *left = HEAL_SPAN1 - c; return (uint16_t)(0x1C00 + c - HEAL_SPAN0); }
+    *left = HEAL_BYTES - c;
+    return (uint16_t)(0x2000 + c - HEAL_SPAN1);
+}
+
+// the next register, in the vertical blank part (the kernel takes them nowhere else)
+static void heal_reg(nescv_t *e, list_t *l) {
+    const int r = e->heal_reg;
+    e->heal_reg = (uint8_t)((r + 1) & 7);
+    const uint8_t v = r == 2 ? (uint8_t)(6 + e->front) : r == 7 ? (uint8_t)(e->vram_r7 < 0 ? e->backdrop : e->vram_r7) : e->reg[r];
+    l_reg(l, (uint8_t)r, v);
+}
+
+// up to want bytes of the slice, as runs, while the list has room until end
+// (active: false, the vertical blank part only); returns the bytes sent
+NESCV_HOT static int heal(nescv_t *e, list_t *l, int want, uint32_t end, bool active) {
+    int sent = 0;
+    while (sent < want) {
+        const int c = e->heal_at;
+        int left;                          // bytes to the end of the span c is in
+        const uint16_t a = heal_addr(c, &left);
+        int n = want - sent;
+        if (n > left) n = left;
+        if (n > 255) n = 255;
+        // what fits: in the vertical blank part, then (if it may) the active one, by end
+        int fit;
+        if (l->vblank) {
+            const int32_t t = (int32_t)VB_LIMIT - (int32_t)l->t - C_RUN_VB - C_END_VB;
+            fit = t < C_BYTE_VB ? 0 : t / C_BYTE_VB;
+            if (!fit && active) {
+                l_end_vblank(l);
+                continue;
+            }
+        } else {
+            const uint32_t lim = end < LIST_LIMIT ? end : LIST_LIMIT;
+            const int32_t t = (int32_t)lim - (int32_t)l->t - C_RUN_ACT - C_END;
+            fit = t < C_BYTE_ACT ? 0 : t / C_BYTE_ACT;
+        }
+        if (n > fit) n = fit;
+        if (n <= 0) break;
+        uint8_t d[255];
+        for (int i = 0; i < n; i++) d[i] = heal_byte(e, (uint16_t)(a + i));
+        l_run(l, a, d, n);
+        sent += n;
+        e->stats.refreshed += (uint32_t)n;
+        e->heal_at = (uint16_t)(c + n == HEAL_BYTES ? 0 : c + n);
+    }
+    return sent;
+}
+#elif !defined(NESCV_020)
 // What's on screen, written again as it is, with the time a list has left:
 // a row of names, or a cell's slot (each slot once a pass), a step at a
 // time; about half a second a pass. A write the VDP lost or took wrong
@@ -835,6 +937,13 @@ bool nescv_vram(nescv_t *e, uint16_t addr, const uint8_t *d, int n) {
     memcpy(b + 4, d, (size_t)n);
     e->extra_n += (uint16_t)(4 + n);
     e->extra_t += C_RUN_VB + (uint32_t)n * C_BYTE_VB;
+#ifdef NESCV_HEAL
+    for (int i = 0; i < n; i++) {          // the sprite table and the pointer's patterns, as heal() sends them again
+        const uint16_t a = (uint16_t)((addr + i) & 0x3FFF);
+        if (a >= 0x1B00 && a < 0x1B80) e->sat[a - 0x1B00] = d[i];
+        else if (a >= 0x3800 && a < 0x3840) e->spat[a - 0x3800] = d[i];
+    }
+#endif
     return true;
 }
 
@@ -846,6 +955,9 @@ bool nescv_reg(nescv_t *e, uint8_t r, uint8_t v) {
     b[2] = 0x80 | r;
     e->extra_n += 3;
     e->extra_t += C_REG;
+#ifdef NESCV_HEAL
+    e->reg[r] = v;                         // (R2 and R7 are the picture's: heal_reg() has them from it)
+#endif
     return true;
 }
 
@@ -902,6 +1014,9 @@ NESCV_HOT size_t nescv_tv_frame(nescv_t *e, const uint8_t *psg, int npsg, uint8_
         e->extra_t = 0;
     }
     if (target_done(e)) flip(e, &l);
+#ifdef NESCV_HEAL
+    heal_reg(e, &l);                         // a register, whatever else the list has
+#endif
     if (!e->has_target && e->has_latest) {
         e->has_latest = false;
         if (e->latest_index > e->shown_index) start(e);
@@ -911,7 +1026,19 @@ NESCV_HOT size_t nescv_tv_frame(nescv_t *e, const uint8_t *psg, int npsg, uint8_
         // done in the vertical blank part: show it now
         if (target_done(e) && l.vblank && l.t + 2 * C_REG + C_END_VB <= VB_LIMIT) flip(e, &l);
     }
-#ifndef NESCV_020
+#ifdef NESCV_HEAL
+    // the slice, after the picture's cells and names: the vertical blank
+    // part is the picture's first, as without the heal, so that a picture
+    // that went in there whole is shown at once (the slice ahead of it put
+    // off a picture's last cells to the next list now and then, and with
+    // them the flip: one TV frame more showing slots a new picture took
+    // over). HEAL_MIN with what room the list has, then to HEAL_MAX until
+    // HEAL_END; a list the picture fills (cells still to go) gets none.
+    if (!(e->has_target && e->up_head != e->up_tail)) {
+        const int healed = heal(e, &l, HEAL_MIN, LIST_LIMIT, true);
+        heal(e, &l, HEAL_MAX - healed, HEAL_END, true);
+    }
+#elif !defined(NESCV_020)
     refresh(e, &l);
 #endif
     l_end_vblank(&l);
@@ -945,13 +1072,16 @@ static uint8_t *kept(nescv_t *e, uint16_t a) {
 
 // the runs that only take up time go round VRAM, rewriting it as it is
 // (which also mends a write the VDP lost): the patterns, the colours, the
-// two name tables, as one stretch of 13,824 bytes
+// two name tables, as one stretch of 13,824 bytes (with NESCV_HEAL, the
+// heal's slice: heal_addr())
+#ifndef NESCV_HEAL
 static uint16_t pad_addr(uint16_t at) {
     if (at < 6144) return at;
     if (at < 12288) return (uint16_t)(0x2000 + at - 6144);
     if (at < 13056) return (uint16_t)(0x1800 + at - 12288);
     return (uint16_t)(0x1C00 + at - 13056);
 }
+#endif
 
 enum { P_PAD, P_EXTRA, P_UPLOAD, P_NAMES };
 typedef struct {
@@ -974,7 +1104,11 @@ static void peek(nescv_t *e, bool turning, bool new_cell, piece_t *p) {
         p->a = (uint16_t)((b[1] | (b[2] & 0x3F) << 8) + e->x_off);
         p->n = (uint16_t)(b[3] - e->x_off);
         p->d = b + 4 + e->x_off;
+#ifdef NESCV_HEAL
+        p->room = heal_room((uint16_t)(p->a + p->n));   // (the sprites' tables as heal() has them)
+#else
         p->room = 0;
+#endif
         return;
     }
     if (!turning && e->has_target) {
@@ -1001,12 +1135,17 @@ static void peek(nescv_t *e, bool turning, bool new_cell, piece_t *p) {
             return;
         }
     }
-    uint16_t a = pad_addr(e->pad_at);
     p->kind = P_PAD;
-    p->a = a;
     p->n = 0;
     p->d = NULL;
-    p->room = (uint16_t)(kept_end(a) - a);
+#ifdef NESCV_HEAL
+    int left;
+    p->a = heal_addr(e->heal_at, &left);
+    p->room = (uint16_t)left;
+#else
+    p->a = pad_addr(e->pad_at);
+    p->room = (uint16_t)(kept_end(p->a) - p->a);
+#endif
 }
 
 typedef struct {
@@ -1060,6 +1199,22 @@ static void put_byte_run(list_t *l, uint16_t a, int n) {
 
 // a run rewriting n bytes of VRAM as it is, from the pad's place on
 static void pad_run(nescv_t *e, list_t *l, int n) {
+#ifdef NESCV_HEAL
+    // (NESCV_HEAL: the heal's slice instead, from where the last list's
+    // heal() or pad left it, the sprites' tables too. A run past the end of
+    // the slice's span goes on over VRAM nothing writes, which holds the
+    // kernel's 0s (heal_byte()), and the slice goes on from where it ended:
+    // $1B80 on to the names at $1C00, $1F00 short of $2000, $3840 back to 0.)
+    int left;
+    const uint16_t a = heal_addr(e->heal_at, &left);
+    put_byte_run(l, a, n);
+    for (int j = 0; j < n; j++) l->b[l->n++] = heal_byte(e, (uint16_t)(a + j));
+    if (n < left) e->heal_at = (uint16_t)(e->heal_at + n);
+    else if (e->heal_at < HEAL_SPAN0) e->heal_at = (uint16_t)(HEAL_SPAN0 + (a + n > 0x1C00 ? a + n - 0x1C00 : 0));
+    else if (e->heal_at < HEAL_SPAN1) e->heal_at = HEAL_SPAN1;   // (a run from $1C00's names can't reach $2000)
+    else e->heal_at = 0;
+    e->stats.refreshed += (uint32_t)n;
+#else
     uint16_t a = pad_addr(e->pad_at);
     if (kept_end(a) - a < n) {               // to the end of that table, and on from the next
         e->pad_at = (uint16_t)(e->pad_at + (kept_end(a) - a));
@@ -1070,6 +1225,7 @@ static void pad_run(nescv_t *e, list_t *l, int n) {
     for (int j = 0; j < n; j++) l->b[l->n++] = *kept(e, (uint16_t)(a + j));
     e->pad_at = (uint16_t)(e->pad_at + n);
     if (e->pad_at >= 13824) e->pad_at = 0;
+#endif
     e->pcm.pad_bytes += (uint32_t)n;
 }
 
@@ -1083,7 +1239,11 @@ static void do_slot(nescv_t *e, list_t *l, const slot_t *s) {
             for (int j = 0; j < s->len; j++) l->b[l->n++] = p->d[j];
             if (p->kind == P_UPLOAD || p->kind == P_NAMES)
                 for (int j = 0; j < s->len; j++) *kept(e, (uint16_t)(p->a + j)) = p->d[j];
+#ifdef NESCV_HEAL
+            for (int j = 0; j < s->ext; j++) l->b[l->n++] = heal_byte(e, (uint16_t)(p->a + s->len + j));
+#else
             for (int j = 0; j < s->ext; j++) l->b[l->n++] = *kept(e, (uint16_t)(p->a + s->len + j));
+#endif
             e->pcm.picture_bytes += (uint32_t)s->len;
             e->pcm.pad_bytes += (uint32_t)s->ext;
             if (p->kind == P_EXTRA) {
@@ -1142,6 +1302,9 @@ NESCV_HOT size_t nescv_tv_frame_pcm(nescv_t *e, const uint8_t *psg, int npsg, co
     const bool r7 = turning && e->vram_r7 != e->target_backdrop;
     e->x_at = e->x_off = 0;
     int tone_at = 0;
+#ifdef NESCV_HEAL
+    bool heal_r = false;
+#endif
     for (int k = 0; k < NESCV_PCM_N; k++) {
         uint8_t b[24];                       // a sample, tone bytes, repeats; at the end what is left of 16 tone bytes
         int n = 0;
@@ -1161,6 +1324,16 @@ NESCV_HOT size_t nescv_tv_frame_pcm(nescv_t *e, const uint8_t *psg, int npsg, co
         const bool late = turning && (k % TURN_EVERY == 0 || k == NESCV_PCM_N - 2);
         if (late) fixed += C_LATE * (r7 ? 2 : 1);
         uint32_t until = k + 1 < NESCV_PCM_N ? PCM_FIRST + (((uint32_t)(k + 1) * step) >> 8) : 0;
+#ifdef NESCV_HEAL
+        // a VDP register again (heal_reg()), with the list's others at its
+        // start, ahead of the 3s, when the slot still has room for a run
+        // after it (a run, and the sample's repeats, bring the next sample to
+        // its time: without one a slot can end up to 51 T early)
+        if (k == 0 && (int)until - (int)l.t - C_SAMPLE(nb) - fixed - C_REG >= C_RUN_ACT + C_BYTE_ACT) {
+            heal_r = true;
+            fixed += C_REG;
+        }
+#endif
         // the tones' bytes, a register or two with a sample while there's
         // time and a run's left (a slot without one can't be timed closer
         // than a repeat's 52 T: the next slot has room)
@@ -1206,6 +1379,9 @@ NESCV_HOT size_t nescv_tv_frame_pcm(nescv_t *e, const uint8_t *psg, int npsg, co
                 if (e->extra[i] == 3) { memcpy(l.b + l.n, e->extra + i, 3); l.n += 3; l.t += C_REG; i += 3; }
                 else i += 4 + e->extra[i + 3];
             }
+#ifdef NESCV_HEAL
+            if (heal_r) heal_reg(e, &l);     // (R2 and R7 as the flip below leaves them)
+#endif
             memcpy(l.b + l.n, fb, fl.n);
             l.n += fl.n;
             l.t += fl.t;

@@ -36,8 +36,8 @@ include(${PARROTCART_SDK}/sdk/cvplugin.cmake)
 # The same source makes the same file, whenever it's built: the compiler's
 # __DATE__ and __TIME__ (ScummVM's build date, in the binary) come from
 # SOURCE_DATE_EPOCH, fixed here at the build's,
-# 2026-11-28 21:18:36 UTC.
-set(BUILD_EPOCH 1795900716)
+# 2026-11-29 05:48:41 UTC.
+set(BUILD_EPOCH 1795931321)
 set(CMAKE_C_COMPILER_LAUNCHER ${CMAKE_COMMAND} -E env SOURCE_DATE_EPOCH=${BUILD_EPOCH})
 set(CMAKE_CXX_COMPILER_LAUNCHER ${CMAKE_COMMAND} -E env SOURCE_DATE_EPOCH=${BUILD_EPOCH})
 
@@ -77,12 +77,14 @@ add_executable(scumm src/cart.cpp src/psgmix.cpp src/scummconf.cpp src/speechdac
                ${SK}/scummkernel.h ${PARROTCART_SDK}/midihello/vdp.c ${ENGINE_SRC} ${FATFS_SRC})
 # src/ first: its tusb_config.h
 target_include_directories(scumm PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src ${PARROTCART_SDK}/midihello ${SK})
-# nescv's lists with samples (nescv.h); the speech without MIDI too, or not
+# nescv's lists with samples (nescv.h), and what the console should hold
+# sent again in every list (NESCV_HEAL: without the Super Game Module the
+# console now and then misreads a byte); the speech without MIDI too, or not
 option(SCUMM_SPEECH_WITHOUT_MIDI "Speech on the PSG without a MIDI computer too" OFF)
 if(SCUMM_SPEECH_WITHOUT_MIDI)
-  target_compile_definitions(scumm PRIVATE NESCV_PCM SPEECH_WITHOUT_MIDI=1)
+  target_compile_definitions(scumm PRIVATE NESCV_PCM NESCV_HEAL SPEECH_WITHOUT_MIDI=1)
 else()
-  target_compile_definitions(scumm PRIVATE NESCV_PCM SPEECH_WITHOUT_MIDI=0)
+  target_compile_definitions(scumm PRIVATE NESCV_PCM NESCV_HEAL SPEECH_WITHOUT_MIDI=0)
 endif()
 target_include_directories(scumm SYSTEM PRIVATE ${V}/src ${V}/src/engines)
 # frank-quest's definitions (its CMakeLists.txt), SCUMM only
@@ -106,6 +108,6 @@ target_link_libraries(scumm tinyusb_host tinyusb_device)   # one role at a time 
 target_compile_definitions(scumm PRIVATE PICO_RP2040_USB_FAST_IRQ=1)
 pico_enable_stdio_usb(scumm 0)
 pico_enable_stdio_uart(scumm 0)
-cvcart_plugin(scumm ID parrotcart.scumm NAME "SCUMM" VERSION 0.2.16 BY "Parrot Cart"
+cvcart_plugin(scumm ID parrotcart.scumm NAME "SCUMM" VERSION 0.2.17 BY "Parrot Cart"
               HOME /SCUMM OPENS .lfl .000 ICON src/scumm_icon.txt FILE_ICON src/scumm_file_icon.txt XIP
               README CART-README.md)

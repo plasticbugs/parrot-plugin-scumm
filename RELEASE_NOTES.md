@@ -1,1 +1,1 @@
-- Fixes stray tiles and wrong border colours on consoles without the Super Game Module. The cart now answers the console on time while the game is busy.
+- Without the Super Game Module the console now and then misreads a byte from the cart and leaves a stray tile, a wrong border colour or a stray sprite. The picture, the pointer and the video settings now put themselves right within about a second, while speech plays too.
