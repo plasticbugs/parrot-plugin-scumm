@@ -67,3 +67,5 @@ With nothing plugged into the USB-C port, the music plays on the ColecoVision's 
 - FatFs by ChaN, under a BSD-style license.
 - TinyUSB by Ha Thach, under the MIT license. The source is at https://github.com/hathach/tinyusb
 - The plugin itself is by Parrot Cart. Its full source is linked next to its download.
+
+SCUMM, Monkey Island and Indiana Jones are trademarks of their owners. This plugin isn't made or approved by them.

@@ -97,6 +97,8 @@ With MIDI playing, Fate of Atlantis's speech plays on the ColecoVision, about a 
 - TinyUSB by Ha Thach, under the MIT license. The source is at https://github.com/hathach/tinyusb
 - The plugin itself is by Parrot Cart. Its full source is linked next to its download.
 
+SCUMM, Monkey Island and Indiana Jones are trademarks of their owners. This plugin isn't made or approved by them.
+
 ## Changes since 0.2.9
 
 - Fate of Atlantis and Monkey Island 2 play their music on the ColecoVision's sound chip. Before, they were silent without MIDI.
