@@ -98,6 +98,20 @@ goes back to the menu.
   music on a computer.
 - Saves are `cart.s00` to `cart.s09` in the game's folder.
 
+## Tests
+
+`test/` runs the engine on a Mac, headless, on a virtual clock. Game files
+are read where they are and never copied.
+
+- `test/run.sh GAME_DIR SCRIPT` builds `scumm_host` and plays a game with an
+  input script (`mi1.script`, `mi2.script`, `foa.script`). The top of
+  `scumm_host.cpp` lists its settings.
+- `test/midisteady.sh` checks the MIDI's timing while the engine is kept
+  busy during dialogue, as 0.2.20 sent it and as the queue does now.
+- `test/midiq_test.c` checks the MIDI queue (`src/midiq.c`).
+- `test/midi2wav.c` plays a run's MIDI into a WAV with libmt32emu and the
+  ROMs of an MT-32 or CM-32L you have.
+
 ## The Claude skill
 
 The starter kit (https://github.com/plasticbugs/parrot-plugin-template) has a

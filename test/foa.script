@@ -1,0 +1,24 @@
+# Fate of Atlantis (CD): the opening, then the attic, clicking about so the
+# game starts its sound effects (the statues, the falls through the floors).
+# For test/run.sh, e.g. with the console's sound:
+#   SCUMM_MUSIC=psg SCUMM_FRAMELOG= test/run.sh ATLANTIS test/foa.script
+# and against the AdLib emulator: SCUMM_MUSIC=adlib SCUMM_WAV=1 the same.
+# The dialogue with music after the attic (235-300 s) is test/midisteady.sh's.
+56s click 132 88
+70s click 80 92
+85s click 252 100
+100s click 36 92
+115s click 200 108
+130s click 132 120
+145s click 268 128
+160s click 132 88
+175s click 80 92
+190s click 252 100
+205s click 36 92
+220s click 200 108
+235s key esc
+250s click 160 100
+265s click 100 100
+280s click 220 100
+295s key esc
+320s quit

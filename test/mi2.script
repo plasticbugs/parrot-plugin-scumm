@@ -1,0 +1,9 @@
+# Monkey Island 2 (DOS, the talkie's monster.sou or not), from a cold start.
+# Times are virtual ms from boot; see the top of scumm_host.cpp.
+#   2 s      "Check one": Monkey Island 2, not Lite
+#   5-40 s   the opening: Guybrush and Elaine, speech and no music
+#   41-160 s the credits, with music
+#   165-275 s the campfire on Scabb Island: Guybrush tells the pirates his
+#            story, speech (in the talkie) and music together
+4s click 22 63
+280s quit

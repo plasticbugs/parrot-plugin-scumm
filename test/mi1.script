@@ -1,0 +1,89 @@
+# The Secret of Monkey Island (VGA, DOS floppy, English), from a cold start.
+# Times are virtual ms from boot; the game is deterministic on the virtual
+# clock, so the same script always gets the same pictures. Coordinates are
+# game pixels (320x200). See the top of scumm_host.cpp for the commands.
+#
+# What it does, about 7 minutes of game:
+#   0- 30 s   LucasFilm logo, Melee Island, title and credits (room 10)
+#   30 s      Esc skips the rest of the credits
+#   30- 93 s  the lookout (room 38), a scripted conversation
+#   93 s      "Part One: The Three Trials" (room 96)
+#   102 s     the dock (room 33) and the verb interface
+#   130 s     Open + door, then through it: the SCUMM Bar (room 28)
+#   152 s     walk right; the view scrolls to the important-looking pirates
+#   184 s     Talk to + pirates: a dialogue-choice menu (3 lines), take #2
+#   196-276 s the pirates' conversation, then a second menu (6 lines)
+#   282 s     take #6 ("I'll just be running along now")
+#   292 s     Open + kitchen door; the cook stops Guybrush
+#   300 s     walk back left and out of the front door, which starts the
+#             "Meanwhile..." cutscene: LeChuck's lava cave (room 70) and
+#             ghost ship (room 72), then back to the dock at 407 s
+#   412 s     save to slot 1, load it back
+#   425 s     quit
+#
+# Verb positions (the verb area starts at y 144): column 1 x 16 (Open,
+# Close, Push, Pull), column 2 x 66 (Walk to, Pick up, Talk to, Give),
+# column 3 x 118 (Use, Look at, Turn on, Turn off); rows y 157, 166, 175,
+# 184. Click a verb near the middle of its word: 47,175 is just left of
+# "Talk to" and does nothing. Dialogue-choice lines are 8 pixels tall from
+# y 144: line n is at y 140 + 8n. A right click does the highlighted
+# default verb (Talk to for people, Open for doors).
+
+4000    shot logo
+12000   shot caribbean
+18000   shot melee
+26000   shot title_credits
+30000   key esc
+40000   shot lookout
+62000   shot lookout_talk
+95000   shot part_one
+104000  shot dock_verbs
+
+# The dock. Walk right twice to bring the bar door into view.
+116000  click 315 132
+122000  click 315 132
+128000  shot dock_right
+130000  click 16 157            # Open
+130200  shot verb_open
+130500  click 228 108           # the door
+133000  shot door_open
+136000  click 228 108           # walk through it
+
+# The SCUMM Bar.
+140000  shot bar
+152000  click 315 125           # walk right; the view follows
+166000  shot bar_right
+166000  objects
+
+# Talk to the important-looking pirates.
+184000  click 66 175            # Talk to
+184400  shot verb_talk
+185500  click 108 104           # the pirates
+188000  shot walk_to_pirates
+192000  shot choices1
+194000  click 60 157            # "I want to be a pirate."
+200000  shot conversation
+240000  shot conversation2
+280000  shot choices2
+282000  click 60 188            # "I'll just be running along now."
+
+# The kitchen door: the cook won't have it.
+292000  click 16 157            # Open
+292500  click 288 104           # kitchen door
+296000  shot cook
+
+# Out of the front door: "Meanwhile..."
+300000  click 5 130             # walk left
+308000  click 52 96             # front door
+314000  shot meanwhile
+320000  shot lechuck_lava
+330000  shot ghost_ship
+360000  shot ghost_ship2
+410000  shot dock_again
+410000  objects
+
+# Save and load through the engine, then carry on a little.
+412000  save 1 host-test
+414000  load 1
+418000  shot after_load
+425000  quit
