@@ -58,7 +58,7 @@ set(FATFS_SRC ${V}/src/fatfs/ff.c ${V}/src/fatfs/ffsystem.c ${V}/src/fatfs/ffuni
 # vendored: its warnings aren't ours; -Os keeps it in its flash slot
 set_source_files_properties(${ENGINE_SRC} ${FATFS_SRC} PROPERTIES COMPILE_OPTIONS "-w;-Os")
 set_source_files_properties(src/cart.cpp src/psgmix.cpp src/scummconf.cpp PROPERTIES COMPILE_OPTIONS "-Wall;-Wno-register")
-set_source_files_properties(src/diskio.c src/heap.c src/usbinput.c src/usbmidi_dev.c src/scummcv.c src/savemenu.c src/speechdac.c src/psgq.c src/nescv.c PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra")
+set_source_files_properties(src/diskio.c src/heap.c src/usbinput.c src/usbmidi_dev.c src/scummcv.c src/savemenu.c src/speechdac.c src/psgq.c src/midiq.c src/nescv.c PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra")
 
 # The Game Boy kernel built with LATE_REG (gbkernel.asm): the lists with
 # speech in them run back to back, and their flips need its late register.
@@ -73,7 +73,7 @@ add_custom_command(OUTPUT ${SK}/scummkernel.h
     COMMAND python3 ${PARROTCART_SDK}/sdplayer/bin2c.py ${SK}/gbkernel.bin scummkernel_bin ${SK}/scummkernel.h
     DEPENDS ${SK}/gbkernel.bin ${PARROTCART_SDK}/sdplayer/bin2c.py)
 
-add_executable(scumm src/cart.cpp src/psgmix.cpp src/scummconf.cpp src/speechdac.c src/psgq.c src/usbinput.c src/usbmidi_dev.c src/diskio.c src/heap.c src/scummcv.c src/savemenu.c src/nescv.c
+add_executable(scumm src/cart.cpp src/psgmix.cpp src/scummconf.cpp src/speechdac.c src/psgq.c src/midiq.c src/usbinput.c src/usbmidi_dev.c src/diskio.c src/heap.c src/scummcv.c src/savemenu.c src/nescv.c
                ${SK}/scummkernel.h ${PARROTCART_SDK}/midihello/vdp.c ${ENGINE_SRC} ${FATFS_SRC})
 # src/ first: its tusb_config.h
 target_include_directories(scumm PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src ${PARROTCART_SDK}/midihello ${SK})
@@ -108,6 +108,6 @@ target_link_libraries(scumm tinyusb_host tinyusb_device)   # one role at a time 
 target_compile_definitions(scumm PRIVATE PICO_RP2040_USB_FAST_IRQ=1)
 pico_enable_stdio_usb(scumm 0)
 pico_enable_stdio_uart(scumm 0)
-cvcart_plugin(scumm ID parrotcart.scumm NAME "SCUMM" VERSION 0.2.20 BY "Parrot Cart"
+cvcart_plugin(scumm ID parrotcart.scumm NAME "SCUMM" VERSION 0.2.21 BY "Parrot Cart"
               HOME /SCUMM OPENS .lfl .000 ICON src/scumm_icon.txt FILE_ICON src/scumm_file_icon.txt XIP
               README CART-README.md)

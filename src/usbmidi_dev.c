@@ -7,12 +7,13 @@
 #include "tusb.h"
 
 #include "usbmidi_dev.h"
+#include "midiq.h"
 
-#define QBYTES 16384                // queued MIDI bytes (a power of 2): MI1's MT-32 set-up is ~5 KB of SysEx at once
+#define QBYTES 16384                // queued MIDI (a power of 2): the Mac tests queue under 2 KB, the MT-32 set-up included
 
-static uint8_t q[QBYTES];
-static uint32_t q_head, q_tail;     // free-running: q_tail - q_head bytes queued
-static uint32_t dropped;
+static uint8_t qbuf[QBYTES];
+static midiq_t q;
+static uint32_t lead;
 static uint32_t sof0;               // the frame number at the start: a host's frames move it
 static bool host_seen;
 
@@ -81,7 +82,7 @@ const uint16_t *tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
 // ---- the port ------------------------------------------------------------------------
 
 void usbmidi_start(void) {
-    q_head = q_tail = 0;
+    midiq_init(&q, qbuf, QBYTES);
     tusb_rhport_init_t dev = {.role = TUSB_ROLE_DEVICE, .speed = TUSB_SPEED_FULL};
     tusb_init(0, &dev);
     sof0 = usb_hw->sof_rd & USB_SOF_RD_BITS;
@@ -99,33 +100,29 @@ void usbmidi_stop(void) {
     if (tud_inited()) tud_deinit(0);
 }
 
-uint32_t usbmidi_dropped(void) { return dropped; }
+uint32_t usbmidi_dropped(void) { return q.dropped; }
 
-bool usbmidi_write(const uint8_t *msg, uint32_t n) {
-    if (n == 0) return true;
-    if (QBYTES - (q_tail - q_head) < n) {
-        dropped++;
-        return false;
-    }
-    for (uint32_t i = 0; i < n; i++) q[(q_tail + i) & (QBYTES - 1)] = msg[i];
-    q_tail += n;
-    return true;
+uint32_t usbmidi_late_max(void) { return q.late_max; }
+
+void usbmidi_lead(uint32_t us) { lead = us; }
+
+bool usbmidi_write(uint32_t due_us, const uint8_t *msg, uint32_t n) { return midiq_push(&q, due_us, msg, n); }
+
+bool usbmidi_write_sysex(uint32_t due_us, const uint8_t *body, uint32_t n) { return midiq_push_sysex(&q, due_us, body, n); }
+
+// TinyUSB's FIFO packs the bytes into USB-MIDI packets (a SysEx across
+// several) and takes as many as it has room for
+static uint32_t to_fifo(const uint8_t *b, uint32_t n, void *ctx) {
+    (void)ctx;
+    return tud_midi_stream_write(0, b, n);
 }
 
-void usbmidi_task(void) {
+void usbmidi_task(uint32_t now_us) {
     if (!tud_inited()) return;
     tud_task();
     // what the computer sends: not wanted, but read so it doesn't back up
     uint8_t pkt[4];
     while (tud_midi_available()) tud_midi_packet_read(pkt);
     if (!tud_mounted()) return;
-    // the queue into TinyUSB's FIFO: it packs the bytes into USB-MIDI packets
-    // (a SysEx across several) and takes as many as it has room for
-    while (q_tail != q_head) {
-        uint32_t at = q_head & (QBYTES - 1), n = q_tail - q_head;
-        if (n > QBYTES - at) n = QBYTES - at;
-        uint32_t took = tud_midi_stream_write(0, q + at, n);
-        if (!took) break;
-        q_head += took;
-    }
+    midiq_send(&q, now_us, lead, to_fifo, NULL);
 }

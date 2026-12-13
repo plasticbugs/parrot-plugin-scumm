@@ -22,3 +22,7 @@
 #define CFG_TUD_MIDI                1
 #define CFG_TUD_MIDI_RX_BUFSIZE     64
 #define CFG_TUD_MIDI_TX_BUFSIZE     1024
+// a transfer of up to 256 bytes (64 USB-MIDI packets) each time TinyUSB's
+// task runs, once a millisecond from the tick (cart.cpp): a burst of notes
+// goes out in a ms or two (64: 16 a ms)
+#define CFG_TUD_MIDI_TX_EPSIZE      256

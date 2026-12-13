@@ -61,6 +61,7 @@ uint32_t heap_used(void);
 #include "scummkernel.h"   // gbkernel.asm built with LATE_REG (CMakeLists.txt): nescv's lists with samples need it
 #include "handoff.h"
 #include "scummconf.h"
+#include "midistamp.h"
 
 #include "common/scummsys.h"
 #include "common/system.h"
@@ -131,6 +132,12 @@ namespace Scumm { extern Common::Rect g_movieCartMsgRect; }   // string.cpp (Mov
 #define MUSIC_LEAD_MS 150
 #endif
 #define TV_FRAME_T   59736          // the console's TV frame, in its T
+// The MIDI to a computer: each message goes out this long after the time
+// it was meant for (midistamp.h, midiq.h), sent from tick(), so that the
+// music keeps its timing through the engine's longest stretches without a
+// call to the OSystem (95 ms seen). The music and its effects are heard
+// this much after the picture; the speech on the PSG doesn't move.
+#define MIDI_LEAD_MS 150
 
 // ---- the console, a list a TV frame (as ../../nes/plugin/nes.cpp) ------------------
 
@@ -221,8 +228,9 @@ static void send_frame(void) {
     publish();
 }
 
-// While the speech plays, or the music in the mixer's time, every TICK_US
-// from a timer's interrupt: a TV frame the engine hasn't come to
+// Every TICK_US from a timer's interrupt: the USB MIDI (MIDI_LEAD_MS). And
+// while the speech plays, or the music in the mixer's time, a TV frame the
+// engine hasn't come to
 // TICK_LATE_US after it began gets its list from here, the voice and the
 // music going on from what the mixer made ahead (SPEECH_LEAD_MS,
 // MUSIC_LEAD_MS), the picture's cells as they come and the pointer as it
@@ -232,6 +240,9 @@ static repeating_timer_t tick_timer;
 static bool tick_on;
 static bool tick(repeating_timer_t *) {
     static uint32_t f_seen, t_seen;
+    // with a computer on the USB port, all of TinyUSB's work is here (never
+    // in the engine's service() too): the MIDI that's due goes out on time
+    if (usb_midi) usbmidi_task(time_us_32());
     if (!(last_pcm || mq_on) || busy_lists) return true;
     publish();
     if (list_pending) return true;
@@ -789,7 +800,11 @@ static void pointer_frame(void) { g_cart->pointer(); }
 // 100 samples heard again, and m: the music's time lost against the TV's,
 // the TV frames since the start the console ran a list again, the cart late
 // with the next, or the music in the mixer's time had none ready
-// (MUSIC_LEAD_MS), so the music held there, in percent (9: 9 % or more))
+// (MUSIC_LEAD_MS), so the music held there, in percent (9: 9 % or more)).
+// With MIDI: "midi" for the keyboards and mice ("D" and how many MIDI
+// messages were dropped, if any were), and j for m: the most a MIDI message
+// went out after its time and the lead since the start, in ms (0 or 1: the
+// lead covered every stretch the engine had)
 static void update_note(uint32_t now) {
 	static uint32_t t_last, shown_last, gap_max, served;
 	if (served) gap_max = MAX(gap_max, now - served);
@@ -799,15 +814,18 @@ static void update_note(uint32_t now) {
 	int kb, mice;
 	usbin_count(&kb, &mice);
 	char io[12];
-	if (usb_midi) snprintf(io, sizeof io, "midi%s", usbmidi_dropped() ? "!" : "");
+	if (usb_midi && usbmidi_dropped()) snprintf(io, sizeof io, "D%u", (unsigned)MIN<uint32_t>(usbmidi_dropped(), 999u));
+	else if (usb_midi) snprintf(io, sizeof io, "midi");
 	else snprintf(io, sizeof io, "K%uM%u", (unsigned)MIN(kb, 9), (unsigned)MIN(mice, 9));
-	// 32 characters at most: "99/s 9.9M g999 K9M9 s999 L99 m9" (g: the gap in ms; "midi"
-	// for K and M when a computer has the port, "midi!" once a message was dropped)
+	// 32 characters at most: "99/s 9.9M g999 K9M9 s999 L99 m9" (g: the gap in ms), or
+	// with MIDI "99/s 9.9M g999 D999 s999 L99 j99"
 	const uint32_t frames = cvf_frames();
-	snprintf(note, sizeof note, "%u/s %u.%uM g%u %.5s s%u L%u m%u", MIN(per_s, 99u), (unsigned)(heap_used() >> 20) % 10,
+	const unsigned last = usb_midi ? (unsigned)MIN<uint32_t>(usbmidi_late_max() / 1000, 99u)
+	                               : (unsigned)MIN<uint64_t>(frames ? 100ull * (held_frames + mq.stats.empty) / frames : 0, 9u);
+	snprintf(note, sizeof note, "%u/s %u.%uM g%u %.4s s%u L%u %c%u", MIN(per_s, 99u), (unsigned)(heap_used() >> 20) % 10,
 	         (unsigned)(heap_used() % 1048576 / 104858) % 10, (unsigned)MIN<uint32_t>(gap_max / 1000, 999u),
 	         io, (unsigned)MIN<uint32_t>((cvd_stack_used() + 1023) / 1024, 999u),
-	         (unsigned)MIN<uint32_t>(late_pcm, 99u), (unsigned)MIN<uint64_t>(frames ? 100ull * (held_frames + mq.stats.empty) / frames : 0, 9u));
+	         (unsigned)MIN<uint32_t>(late_pcm, 99u), usb_midi ? 'j' : 'm', last);
 	cvf_note(note);
 	t_last = now;
 	shown_last = enc.stats.shown;
@@ -828,8 +846,8 @@ void OSystem_Cart::service() {
 	in_service = true;
 	uint32_t now = time_us_32();
 	update_note(now);
-	if (usb_midi) usbmidi_task();
-	else usbin_task();
+	if (!usb_midi) usbin_task();           // a keyboard and mouse (with MIDI, USB is tick()'s)
+	else if (!tick_on) usbmidi_task(now);  // (no timer for tick(): here, as before 0.2.21)
 	if (!_menuOpen) input(now);         // the save screen reads the controller itself
 	// the mixer, at its rate (Player_V2 renders in it, and calls the tap);
 	// what it makes is the speech and the digital effects alone (the
@@ -1018,30 +1036,27 @@ bool OSystem_Cart::pollEvent(Common::Event &event) {
 // ---- MIDI to a computer on the USB port ---------------------------------------------
 
 // ScummVM's MPU-401 (16 channels; its timer, every 10 ms, from the timer
-// manager service() runs), the bytes to usbmidi_dev
-class CartMidiDriver : public MidiDriver_MPU401 {
+// manager service() runs), each message to usbmidi_dev with the time it
+// was meant for (midistamp.h): tick() sends it MIDI_LEAD_MS after that
+class CartMidiDriver : public StampedMpu401 {
 public:
 	~CartMidiDriver() override { close(); }
 	int open() override { _open = true; return 0; }
 	bool isOpen() const override { return _open; }
 	void close() override {
-		if (_open) MidiDriver_MPU401::close();
+		if (_open) StampedMpu401::close();
 		_open = false;
 	}
 	void send(uint32 b) override {
 		const uint8_t m[3] = {(uint8_t)b, (uint8_t)(b >> 8), (uint8_t)(b >> 16)};
 		const uint8_t st = m[0] & 0xF0;
 		if (m[0] < 0x80 || m[0] >= 0xF0) return;     // channel messages only (SysEx comes by sysEx())
-		usbmidi_write(m, st == 0xC0 || st == 0xD0 ? 2 : 3);
+		usbmidi_write(stamp(), m, st == 0xC0 || st == 0xD0 ? 2 : 3);
 	}
-	void sysEx(const byte *msg, uint16 len) override {
-		uint8_t b[300];
-		if (len > sizeof b - 2) return;
-		b[0] = 0xF0;
-		memcpy(b + 1, msg, len);
-		b[len + 1] = 0xF7;
-		usbmidi_write(b, len + 2u);
-	}
+	void sysEx(const byte *msg, uint16 len) override { usbmidi_write_sysex(stamp(), msg, len); }
+
+protected:
+	uint32 nowUs() override { return time_us_32(); }
 
 private:
 	bool _open = false;
@@ -1090,7 +1105,7 @@ static bool usb_choose(void) {
 	const uint32_t t0 = time_us_32();
 	bool asked = false, armed = false;   // armed: the fire buttons seen up since (the one that opened the game let go)
 	for (;;) {
-		usbmidi_task();
+		usbmidi_task(time_us_32());
 		if (usbmidi_mounted()) break;
 		const uint32_t dt = time_us_32() - t0;
 		const bool host = usbmidi_host_seen();
@@ -1129,6 +1144,7 @@ static void __attribute__((noreturn)) run_engine(void) {
 	g_cart->initBackend();
 	pointer_hook = pointer_frame;
 	usb_midi = usb_choose();        // the USB port: MIDI to a computer, or a host for a keyboard and mouse
+	if (usb_midi) usbmidi_lead(MIDI_LEAD_MS * 1000);
 	cvd_stage(5);
 
 	scummconf_setup("cart", game_dir.c_str(), usb_midi ? "cvmidi_mt32" : "pcjr");   // as the Mac test's (../scummconf.h)
